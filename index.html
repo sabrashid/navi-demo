@@ -84,12 +84,13 @@
       <div class="status" id="status" data-state="Ready" role="status" aria-atomic="true">
         <strong id="state">Ready</strong>
         <p id="message">Press Start.</p>
+        <p class="minor" id="countdown" hidden></p>
       </div>
       <div class="big">
         <button class="primary" id="start" type="button">Start</button>
         <button class="primary" id="library" type="button">Go to Library, floor 2</button>
         <button class="primary" id="confirm" type="button">Confirm</button>
-        <button class="primary" id="route" type="button">Choose route</button>
+        <button class="primary" id="route" type="button">Find another route</button>
         <button class="primary" id="advance" type="button">Next step</button>
         <button class="primary" id="resume" type="button">Resume</button>
         <button class="primary" id="okay" type="button" hidden>I am okay</button>
@@ -240,7 +241,7 @@ function updateButtons() {
   on("start", !live);
   on("library", st === "Listening" && !session.destination && !session.candidate);
   on("confirm", live && !!session.pending);
-  on("route", session.positionConfirmed && !session.checkingIn && (st === "Listening" && !session.route.length || st === "Paused" && (!session.route.length || !!session.obstruction)));
+  on("route", session.positionConfirmed && !session.checkingIn && st === "Paused" && (!session.route.length || !!session.obstruction));
   on("advance", st === "Guiding");
   on("pause", st === "Guiding");
   on("resume", st === "Paused" && !session.checkingIn);
@@ -293,6 +294,7 @@ function active() {
 }
 
 function start() {
+  clearCheckInTimers();
   session = freshSession();
   session.state = "Listening";
   byId("log").replaceChildren();
@@ -329,9 +331,11 @@ function confirm() {
     }
     session.positionConfirmed = true;
     session.pending = null;
-    announce(session.state === "Listening"
-      ? "Starting position confirmed. Choose a route."
-      : "Position confirmed. Resume when ready.");
+    if (session.state === "Listening") {
+      chooseRoute(true);
+      return;
+    }
+    announce("Position confirmed. Resume when ready.");
     return;
   }
   announce(session.askingWhich ? "Choose the Library floor before confirming." : "There is nothing to confirm.");
@@ -395,7 +399,7 @@ function promptFor(route) {
   return "In 2 steps, the " + placeName[edge.to] + " is ahead.";
 }
 
-function promptNext() {
+function promptNext(prefix = "") {
   const reason = canGuide();
   if (reason) {
     session.state = "Paused";
@@ -409,14 +413,14 @@ function promptNext() {
   }
   if (!session.route.length || session.route[0].from !== session.location) {
     session.state = "Paused";
-    announce("No eligible route is active from this position. Choose a route or stop.");
+    announce("No eligible route is active from this position. Find another route or stop.");
     return;
   }
   session.state = "Guiding";
-  announce(promptFor(session.route));
+  announce(prefix + promptFor(session.route));
 }
 
-function chooseRoute() {
+function chooseRoute(auto = false) {
   if (!active()) return;
   if (!session.destination || !session.positionConfirmed || !session.locationSignal) {
     announce("Confirm a destination and position before choosing a route.");
@@ -436,13 +440,15 @@ function chooseRoute() {
     return;
   }
   const wasPaused = session.state === "Paused";
+  const names = { fastest: "fastest", familiar: "most familiar", straightest: "fewest turns" };
   session.route = options[0];
+  const summary = "Route selected: " + (byId("stairs").checked ? "stair-free" : "stairs allowed") + ", " + names[mode] + ". ";
   if (session.obstruction && session.route[0]?.id !== session.obstruction) session.obstruction = null;
   if (wasPaused) {
     announce("Eligible route selected. Resume when ready.");
     return;
   }
-  promptNext();
+  promptNext(auto || session.state === "Listening" ? summary : "");
 }
 
 function advance() {
@@ -490,6 +496,7 @@ function resume() {
 }
 
 function stop() {
+  clearCheckInTimers();
   session = freshSession();
   session.state = "Ended";
   announce("Navigation ended.");
@@ -518,7 +525,7 @@ function clearObstacle() {
 function setCamera(available) {
   if (!active()) return;
   if (!session.destination || session.state === "Listening") {
-    announce("Choose a route before changing the simulated camera view.");
+    announce("Finish trip setup before changing the simulated camera view.");
     return;
   }
   if (available === session.camera) {
@@ -549,23 +556,42 @@ function restoreLocation() {
   announce("Location signal restored. Confirm " + nodes[session.location] + ".");
 }
 
+let checkInTimer = null, checkInTick = null;
+function clearCheckInTimers() {
+  clearTimeout(checkInTimer); clearInterval(checkInTick);
+  checkInTimer = checkInTick = null;
+  const box = byId("countdown");
+  if (box) box.hidden = true;
+}
 function checkIn() {
   if (!active() || session.state === "Listening") return;
-  session.state = "Paused";
   if (session.checkingIn) {
-    announce("A simulated check-in is already active.");
+    // One check-in per incident: a repeated motion event is logged and does not replace the prompt.
+    const item = document.createElement("li");
+    item.textContent = "A repeated motion event was ignored. The check-in is already active.";
+    byId("log").prepend(item);
     return;
   }
+  session.state = "Paused";
   session.checkingIn = true;
-  announce("Are you okay? Choose a response or simulate 30 seconds with no reply.");
+  announce("Are you okay? Say or select I am okay, or ask for help.");
+  let left = 30;
+  const box = byId("countdown");
+  box.hidden = false;
+  box.textContent = "No reply in " + left + " seconds";
+  checkInTick = setInterval(() => { left -= 1; box.textContent = "No reply in " + Math.max(left, 0) + " seconds"; }, 1000);
+  checkInTimer = setTimeout(() => finishCheckIn("timeout"), 30000);
 }
 
 function finishCheckIn(response) {
-  if (!active() || !session.checkingIn) return;
+  if (!session.checkingIn) return;
+  clearCheckInTimers();
   session.checkingIn = false;
   announce(response === "okay"
-    ? "Simulated check-in cancelled. Resume when ready."
-    : "Simulation only. A configured help plan would be checked before any contact. Resume when ready.");
+    ? "Check-in cancelled. Resume when ready."
+    : response === "help"
+      ? "Help requested. Simulation only: the saved help plan would be used now. Emergency services would be contacted only if your plan allows it and the device supports it. Resume when ready."
+      : "No reply in 30 seconds. Simulation only: the saved help plan would be used now. Emergency services would be contacted only if your plan allows it and the device supports it. Resume when ready.");
 }
 
 const actions = {
@@ -585,8 +611,15 @@ const actions = {
   help: () => finishCheckIn("help"), timeout: () => finishCheckIn("timeout")
 };
 for (const [id, action] of Object.entries(actions)) byId(id).addEventListener("click", action);
+byId("ranking").addEventListener("change", () => {
+  if (session.positionConfirmed && session.route.length && ["Guiding", "Listening"].includes(session.state)) chooseRoute();
+});
 byId("stairs").addEventListener("change", () => {
-  if (!byId("stairs").checked || !session.route.some(edge => edge.stairs)) return;
+  if (!byId("stairs").checked) {
+    if (session.positionConfirmed && session.route.length && ["Guiding", "Listening"].includes(session.state)) chooseRoute();
+    return;
+  }
+  if (!session.route.some(edge => edge.stairs)) return;
   session.route = [];
   session.state = "Paused";
   announce("Avoid stairs selected. Choose an eligible route before resuming.");
