@@ -89,6 +89,7 @@
       <div class="big">
         <button class="primary" id="start" type="button">Start</button>
         <button class="primary" id="library" type="button">Go to Library, floor 2</button>
+        <button class="primary" id="atrium" type="button">Go to Atrium</button>
         <button class="primary" id="confirm" type="button">Confirm</button>
         <button class="primary" id="route" type="button">Find another route</button>
         <button class="primary" id="advance" type="button">Next step</button>
@@ -141,7 +142,7 @@
             <label for="command">Type a voice command</label>
             <div class="command"><input id="command" type="text" autocomplete="off" aria-describedby="command-hint"><button type="submit">Send</button></div>
           </form>
-          <p class="minor" id="command-hint">Try “start,” “library floor 2,” “confirm,” “avoid stairs,” “repeat,” “pause,” “resume” or “stop.”</p>
+          <p class="minor" id="command-hint">Try “start,” “library floor 2,” “atrium,” “confirm,” “avoid stairs,” “repeat,” “pause,” “resume” or “stop.”</p>
           <h2>Recent events</h2>
           <ol id="log"><li>Ready. Press Start.</li></ol>
         </details>
@@ -239,7 +240,9 @@ function updateButtons() {
   const st = session.state, on = (id, show) => { byId(id).hidden = !show; };
   const live = !["Ready", "Ended"].includes(st);
   on("start", !live);
-  on("library", st === "Listening" && !session.destination && !session.candidate);
+  const choosing = st === "Listening" && !session.destination && !session.candidate;
+  on("library", choosing);
+  on("atrium", choosing);
   on("confirm", live && !!session.pending);
   on("route", session.positionConfirmed && !session.checkingIn && st === "Paused" && (!session.route.length || !!session.obstruction));
   on("advance", st === "Guiding");
@@ -298,7 +301,7 @@ function start() {
   session = freshSession();
   session.state = "Listening";
   byId("log").replaceChildren();
-  announce("Where would you like to go?");
+  announce("Where would you like to go? The Library or the Atrium.");
 }
 
 function chooseDestination(key) {
@@ -597,6 +600,7 @@ function finishCheckIn(response) {
 const actions = {
   start, confirm, route: chooseRoute, advance, pause, resume, stop,
   library: () => chooseDestination("library2"),
+  atrium: () => chooseDestination("atrium"),
   repeat: () => {
     if (!active()) return;
     if (session.state === "Guiding") return promptNext();
@@ -629,6 +633,7 @@ const commands = new Map([
   ["start", start], ["library", () => chooseDestination(null)],
   ["library floor 1", () => chooseDestination("library1")],
   ["library floor 2", () => chooseDestination("library2")],
+  ["atrium", () => chooseDestination("atrium")],
   ["confirm", confirm], ["yes", confirm], ["route", chooseRoute],
   ["avoid stairs", () => { byId("stairs").checked = true; chooseRoute(); }],
   ["repeat", actions.repeat], ["pause", pause], ["resume", resume], ["stop", stop],
